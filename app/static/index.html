@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chatroom</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Dismissible error/info banner (used instead of alert()) -->
+  <div id="banner" class="banner hidden" role="alert">
+    <span id="banner-text"></span>
+    <button id="banner-close" class="banner-close" aria-label="Dismiss">×</button>
+  </div>
+
+  <!-- ===================== View 1: Home ===================== -->
+  <main id="home-view" class="view home">
+    <header class="hero">
+      <h1>Chatroom</h1>
+      <p>Temporary group chats. No accounts. Create a room, share the name, start talking.</p>
+    </header>
+
+    <div class="cards">
+      <section class="card">
+        <h2>Create a room</h2>
+        <form id="create-form" class="form" novalidate>
+          <label>Room name
+            <input id="create-name" type="text" maxlength="40" required autocomplete="off" placeholder="e.g. Study group">
+          </label>
+          <label><span>Password <span class="muted">(optional)</span></span>
+            <input id="create-password" type="password" maxlength="72" autocomplete="new-password" placeholder="Leave empty for an open room">
+          </label>
+          <label>Your name
+            <input id="create-username" type="text" maxlength="20" autocomplete="off" placeholder="e.g. alice">
+          </label>
+          <label class="checkbox">
+            <input id="create-guest" type="checkbox"> Join as guest instead
+          </label>
+          <button type="submit" class="primary">Create</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <h2>Open rooms</h2>
+          <button id="refresh-btn" class="secondary small" type="button">Refresh</button>
+        </div>
+        <ul id="room-list" class="room-list"></ul>
+        <p id="room-empty" class="empty hidden">No open rooms yet. Create one!</p>
+      </section>
+    </div>
+  </main>
+
+  <!-- ===================== View 2: Join dialog ===================== -->
+  <dialog id="join-dialog" class="dialog">
+    <form id="join-form" class="form" novalidate>
+      <h2>Join <span id="join-room-name"></span></h2>
+      <label>Your name
+        <input id="join-username" type="text" maxlength="20" autocomplete="off" placeholder="e.g. bob">
+      </label>
+      <label class="checkbox">
+        <input id="join-guest" type="checkbox"> Join as guest
+      </label>
+      <label id="join-password-row">Room password
+        <input id="join-password" type="password" maxlength="72" autocomplete="off">
+      </label>
+      <div id="join-error" class="inline-error hidden">
+        <span id="join-error-text"></span>
+        <button id="join-suggested" type="button" class="secondary small hidden"></button>
+      </div>
+      <div class="actions">
+        <button id="join-cancel" type="button" class="secondary">Cancel</button>
+        <button type="submit" class="primary">Join</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ===================== View 3: Chat ===================== -->
+  <main id="chat-view" class="view chat hidden">
+    <header class="chat-header">
+      <button id="toggle-users" class="secondary small users-toggle" type="button" aria-label="Show online users">
+        Users <span id="online-count" class="count">0</span>
+      </button>
+      <h2 class="chat-title">
+        <span id="chat-room-name"></span>
+        <span id="chat-lock" class="lock hidden" title="Password protected">🔒</span>
+      </h2>
+      <span id="conn-status" class="status hidden">Reconnecting…</span>
+      <div class="spacer"></div>
+      <button id="close-room-btn" class="danger small hidden" type="button">Close room</button>
+      <button id="leave-btn" class="secondary small" type="button">Leave</button>
+    </header>
+
+    <div class="chat-body">
+      <aside id="sidebar" class="sidebar">
+        <h3>Online</h3>
+        <ul id="user-list" class="user-list"></ul>
+      </aside>
+
+      <section class="messages-pane">
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <button id="new-messages-btn" class="new-messages hidden" type="button">New messages ↓</button>
+        <div id="typing" class="typing"></div>
+        <form id="send-form" class="composer">
+          <textarea id="message-input" rows="1" maxlength="1000" placeholder="Type a message…" title="Enter to send, Shift+Enter for a new line"></textarea>
+          <button id="send-btn" class="primary" type="submit" disabled>Send</button>
+        </form>
+        <div id="char-count" class="char-count"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
