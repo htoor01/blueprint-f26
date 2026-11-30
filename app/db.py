@@ -53,13 +53,19 @@ CREATE TABLE IF NOT EXISTS messages (
 """
 
 
-def now() -> str:
-    """Current UTC time as an ISO string, e.g. 2026-11-30T16:35:00.123+00:00.
+def iso(moment: datetime) -> str:
+    """Format a UTC time as an ISO string, e.g. 2026-11-30T16:35:00.123456+00:00.
 
     All timestamps use this exact format, so comparing them as strings
     in SQL gives the same result as comparing the actual times.
+    Microseconds keep "sent before I joined" and "sent after" apart.
     """
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+    return moment.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def now() -> str:
+    """Current UTC time as an ISO string."""
+    return iso(datetime.now(timezone.utc))
 
 
 def _connect() -> sqlite3.Connection:
@@ -239,3 +245,74 @@ def list_members(conn, room_id):
         "ORDER BY u.joined_at",
         (room_id,),
     ).fetchall()
+
+
+def update_message(conn, message_id, body):
+    conn.execute(
+        "UPDATE messages SET body = ?, edited_at = ? WHERE id = ?", (body, now(), message_id)
+    )
+    return get_message(conn, message_id)
+
+
+def delete_message(conn, message_id) -> None:
+    conn.execute("DELETE FROM messages WHERE id = ?", (message_id,))
+
+
+# ---------------------------------------------------------------- room lifecycle
+
+
+def mark_room_empty(conn, room_id) -> None:
+    """The last live connection dropped: start the 5-minute timer."""
+    conn.execute("UPDATE rooms SET empty_since = ? WHERE id = ? AND is_open = 1", (now(), room_id))
+
+
+def mark_room_occupied(conn, room_id) -> None:
+    """Someone connected: stop the timer."""
+    conn.execute("UPDATE rooms SET empty_since = NULL WHERE id = ?", (room_id,))
+
+
+def close_room(conn, room_id) -> None:
+    conn.execute("UPDATE rooms SET is_open = 0 WHERE id = ?", (room_id,))
+
+
+def expire_empty_rooms(conn) -> None:
+    """Close every open room that has had nobody connected for 5+ minutes.
+
+    There's no background job: this runs "lazily" whenever someone lists
+    rooms or tries to join one, which is exactly when it matters.
+    Because all timestamps share one ISO format, "<=" on the strings
+    compares the actual times.
+    """
+    cutoff = iso(datetime.now(timezone.utc) - EMPTY_ROOM_TIMEOUT)
+    conn.execute(
+        "UPDATE rooms SET is_open = 0 "
+        "WHERE is_open = 1 AND empty_since IS NOT NULL AND empty_since <= ?",
+        (cutoff,),
+    )
+
+
+# ---------------------------------------------------------------- stats (optional extra)
+
+
+def message_stats(conn) -> dict:
+    """Message counts per open room and per user: JOIN + GROUP BY + ORDER BY."""
+    per_room = conn.execute(
+        "SELECT r.id, r.name, COUNT(m.id) AS message_count "
+        "FROM rooms r LEFT JOIN messages m ON m.room_id = r.id "
+        "WHERE r.is_open = 1 "
+        "GROUP BY r.id "
+        "ORDER BY message_count DESC, r.name"
+    ).fetchall()
+    per_user = conn.execute(
+        "SELECT r.name AS room, u.display_name AS user, COUNT(m.id) AS message_count "
+        "FROM messages m "
+        "JOIN room_users u ON u.id = m.room_user_id "
+        "JOIN rooms r ON r.id = m.room_id "
+        "WHERE r.is_open = 1 "
+        "GROUP BY u.id "
+        "ORDER BY message_count DESC, u.display_name"
+    ).fetchall()
+    return {
+        "per_room": [dict(row) for row in per_room],
+        "per_user": [dict(row) for row in per_user],
+    }

@@ -75,3 +75,14 @@ class ApiError(Exception):
     def __init__(self, status: int, error: str, detail: str, **extra):
         self.status = status
         self.body = {"error": error, "detail": detail, **extra}
+
+
+def message_out(row) -> dict:
+    """The JSON shape of a chat message (same over HTTP and WebSocket)."""
+    return {
+        "id": row["id"],
+        "user": row["user"],
+        "body": row["body"],
+        "created_at": row["created_at"],
+        "edited_at": row["edited_at"],
+    }
