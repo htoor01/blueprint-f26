@@ -96,3 +96,146 @@ def init_db() -> None:
         # Live WebSocket connections are kept in memory, so after a restart
         # nobody is connected. Start every open room's 5-minute empty timer.
         conn.execute("UPDATE rooms SET empty_since = ? WHERE is_open = 1", (now(),))
+
+
+# ---------------------------------------------------------------- rooms
+
+
+def create_room(conn, name, password_hash, creator_token) -> int:
+    """Insert a room and return its new id.
+
+    Raises sqlite3.IntegrityError if an open room already has this name
+    (enforced by the partial UNIQUE index idx_open_room_name).
+    """
+    ts = now()
+    cur = conn.execute(
+        "INSERT INTO rooms (name, password_hash, creator_token, created_at, empty_since) "
+        "VALUES (?, ?, ?, ?, ?)",
+        # empty_since starts as "now": nobody has connected over WebSocket yet.
+        (name, password_hash, creator_token, ts, ts),
+    )
+    return cur.lastrowid
+
+
+def get_room(conn, room_id):
+    return conn.execute("SELECT * FROM rooms WHERE id = ?", (room_id,)).fetchone()
+
+
+def list_open_rooms(conn):
+    # "password_hash IS NOT NULL" gives 1 or 0, so we never send the hash itself.
+    return conn.execute(
+        "SELECT id, name, password_hash IS NOT NULL AS has_password "
+        "FROM rooms WHERE is_open = 1 ORDER BY created_at DESC"
+    ).fetchall()
+
+
+# ---------------------------------------------------------------- room members
+
+
+def add_user(conn, room_id, display_name, is_guest, token):
+    """Add a person to a room and return their new room_users row."""
+    cur = conn.execute(
+        "INSERT INTO room_users (room_id, display_name, is_guest, token, joined_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (room_id, display_name, int(is_guest), token, now()),
+    )
+    return conn.execute("SELECT * FROM room_users WHERE id = ?", (cur.lastrowid,)).fetchone()
+
+
+def name_taken(conn, room_id, display_name) -> bool:
+    """Is this name already used in the room? Case-insensitive ("Bob" == "bob")."""
+    row = conn.execute(
+        "SELECT 1 FROM room_users WHERE room_id = ? AND display_name = ? COLLATE NOCASE",
+        (room_id, display_name),
+    ).fetchone()
+    return row is not None
+
+
+def next_guest_name(conn, room_id) -> str:
+    """Return guest#N, where N is the lowest positive number not used in this room."""
+    rows = conn.execute(
+        "SELECT display_name FROM room_users WHERE room_id = ? AND display_name LIKE 'guest#%'",
+        (room_id,),
+    ).fetchall()
+    used = set()
+    for row in rows:
+        suffix = row["display_name"][len("guest#"):]
+        if suffix.isdigit():
+            used.add(int(suffix))
+    n = 1
+    while n in used:
+        n += 1
+    return f"guest#{n}"
+
+
+def get_user_by_token(conn, token):
+    """Look up a session token, together with its room (a JOIN).
+
+    Returns None if the token doesn't exist. The caller still has to check
+    left_at and is_open.
+    """
+    return conn.execute(
+        "SELECT u.*, r.is_open, r.creator_token, r.name AS room_name "
+        "FROM room_users u JOIN rooms r ON r.id = u.room_id "
+        "WHERE u.token = ?",
+        (token,),
+    ).fetchone()
+
+
+# ---------------------------------------------------------------- messages
+
+# Every message query JOINs room_users so we can return the sender's name.
+MESSAGE_COLUMNS = (
+    "SELECT m.id, m.room_id, m.room_user_id, u.display_name AS user, "
+    "m.body, m.created_at, m.edited_at "
+    "FROM messages m JOIN room_users u ON u.id = m.room_user_id "
+)
+
+
+def add_message(conn, room_id, room_user_id, body):
+    cur = conn.execute(
+        "INSERT INTO messages (room_id, room_user_id, body, created_at) VALUES (?, ?, ?, ?)",
+        (room_id, room_user_id, body, now()),
+    )
+    return get_message(conn, cur.lastrowid)
+
+
+def get_message(conn, message_id):
+    return conn.execute(MESSAGE_COLUMNS + "WHERE m.id = ?", (message_id,)).fetchone()
+
+
+def get_history(conn, room_id, since=None):
+    """All messages in a room, oldest first.
+
+    since: if given (a guest's joined_at), only return messages created
+    at or after that moment. Named users pass None and see everything.
+    """
+    if since is None:
+        return conn.execute(
+            MESSAGE_COLUMNS + "WHERE m.room_id = ? ORDER BY m.id", (room_id,)
+        ).fetchall()
+    return conn.execute(
+        MESSAGE_COLUMNS + "WHERE m.room_id = ? AND m.created_at >= ? ORDER BY m.id",
+        (room_id, since),
+    ).fetchall()
+
+
+def leave_room(conn, room_user_id) -> None:
+    """Mark a member as gone. Their token stops working from now on."""
+    conn.execute("UPDATE room_users SET left_at = ? WHERE id = ?", (now(), room_user_id))
+
+
+def list_members(conn, room_id):
+    """Current members of a room. JOIN rooms to work out who the creator is.
+
+    The token is selected only so the server can check who is online;
+    it is never sent to clients.
+    """
+    return conn.execute(
+        "SELECT u.display_name, u.is_guest, u.joined_at, u.token, "
+        "       (u.token = r.creator_token) AS is_creator "
+        "FROM room_users u JOIN rooms r ON r.id = u.room_id "
+        "WHERE u.room_id = ? AND u.left_at IS NULL "
+        "ORDER BY u.joined_at",
+        (room_id,),
+    ).fetchall()
