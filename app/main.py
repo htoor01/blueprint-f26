@@ -7,10 +7,12 @@ API docs:  http://localhost:8000/docs
 
 import sqlite3
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -30,6 +32,15 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Chatroom", lifespan=lifespan)
 app.include_router(ws_router)  # the WebSocket endpoint lives in ws.py
+
+# The frontend: index.html at "/", and style.css / app.js under /static.
+STATIC_DIR = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.get("/", include_in_schema=False)
+async def index():
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 # ------------------------------------------------------------------ errors
